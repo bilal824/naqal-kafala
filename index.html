@@ -1006,9 +1006,38 @@ function sset(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){mem[k]
 let user = sget('nk_session', null);
 
 /* ---------- Navigation ---------- */
+/* ---------- Router: every page has its own URL (#/companies, #/company/ntcc ...) ---------- */
+const TITLES={home:'Naqal Kafala | Sponsorship Transfer Services KSA',companies:'All Companies | Naqal Kafala',signup:'Create Account | Naqal Kafala',login:'Log In | Naqal Kafala',apply:'Application | Naqal Kafala',dashboard:'My Applications | Naqal Kafala',contact:'Contact Us | Naqal Kafala'};
+function navTo(h, replace){
+  if(location.hash===h){ route(); return; }
+  if(replace) location.replace(location.pathname+location.search+h); else location.hash=h;
+}
 function go(page, anchor){
   document.getElementById('mobileMenu').classList.remove('open');
-  if((page==='apply'||page==='dashboard') && !user){ pendingAfterLogin = page; page='login'; }
+  if(page==='apply'){ if(!user){ pendingAfterLogin='apply'; return navTo('#/login'); } return A.files ? navTo('#/apply/'+step) : openApply(); }
+  navTo(page==='home' ? (anchor?'#/'+anchor:'#/') : '#/'+page);
+}
+function route(){
+  const [p,arg]=location.hash.replace(/^#\/?/,'').split('/').filter(Boolean).concat([]);
+  document.getElementById('mobileMenu').classList.remove('open');
+  if(!p) return show('home');
+  if(['how','fees','docs','faq','companies-home'].includes(p)) return show('home',p);
+  if(p==='company'){ const c=renderCompanyPage(arg); if(!c) return navTo('#/companies',true); show('company'); document.title=c.name+' Jobs | Naqal Kafala'; return; }
+  if(p==='apply'||p==='dashboard'){
+    if(!user){ pendingAfterLogin=p; return navTo('#/login',true); }
+    if(p==='dashboard') return show('dashboard');
+    if(!A.files) initApply();
+    const n=Math.max(1,Math.min(+arg||1,A.maxStep||1));
+    if(String(n)!==arg) return navTo('#/apply/'+n, true);
+    show('apply'); return showStep(n);
+  }
+  if(['companies','signup','login','contact'].includes(p)) return show(p);
+  navTo('#/',true);
+}
+window.addEventListener('hashchange',route);
+function show(page, anchor){
+  document.getElementById('mobileMenu').classList.remove('open');
+  document.title=TITLES[page]||TITLES.home;
   if(page==='login' && !pendingJob) document.getElementById('loginNote').classList.remove('show');
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.getElementById('page-'+page).classList.add('active');
@@ -1027,14 +1056,15 @@ function applyJob(coId, idx){
     const n=document.getElementById('loginNote');
     n.innerHTML=`You're applying for <b>${c.jobs[idx].t}</b> at <b>${c.name}</b>. Log in to continue — new here? <a style="text-decoration:underline;cursor:pointer" onclick="go('signup')">Create an account</a>.`;
     n.classList.add('show');
-    go('login'); return;
+    navTo('#/login'); return;
   }
   openApply();
 }
 function esc(s){return String(s).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));}
 function initials(n){return n.replace(/\(.*?\)/g,'').split(/[\s-]+/).filter(Boolean).map(x=>x[0]).slice(0,2).join('').toUpperCase();}
-function openCompany(id){
-  const c=COMPANIES.find(x=>x.id===id); if(!c) return;
+function openCompany(id){ navTo('#/company/'+id); }
+function renderCompanyPage(id){
+  const c=COMPANIES.find(x=>x.id===id); if(!c) return null;
   const chips=[`📍 ${esc(c.city)}`, `💼 <b>${c.jobs.length}</b> job${c.jobs.length>1?'s':''}`];
   if(c.posts) chips.push(`👷 <b>${c.posts}</b> vacancies`);
   if(c.interview) chips.push(`🗓 Interview: ${esc(c.interview)}`);
@@ -1058,7 +1088,7 @@ function openCompany(id){
         </div>
         <button class="btn btn-primary" onclick="applyJob('${c.id}',${i})">Apply Now →</button>
       </div>`).join('')}</div>`;
-  go('company');
+  return c;
 }
 function goDash(){ go('dashboard'); }
 function toggleMenu(){ document.getElementById('mobileMenu').classList.toggle('open'); }
@@ -1125,7 +1155,7 @@ function signup(e){
   toast('Account created! Please log in.');
   e.target.reset(); document.getElementById('suAlert').className='alert';
   document.getElementById('liId').value = mobile;
-  go('login');
+  navTo('#/login', true);
   showAlert('liAlert','Account created successfully. Log in to continue.','ok');
 }
 function login(e){
@@ -1138,22 +1168,27 @@ function login(e){
   toast('Welcome, '+u.name.split(' ')[0]+'!');
   const apps = sget('nk_apps',[]).filter(a=>a.iqama===user.iqama);
   if(pendingAfterLogin==='apply'){ pendingAfterLogin=null; openApply(); }
-  else if(apps.length){ go('dashboard'); } else openApply();
+  else if(apps.length){ navTo('#/dashboard', true); } else openApply();
 }
-function logout(){ user=null; sset('nk_session',null); renderNav(); toast('Logged out'); go('home'); }
+function logout(){ user=null; A={}; sset('nk_session',null); renderNav(); toast('Logged out'); navTo('#/'); }
 
 /* ---------- Apply wizard ---------- */
 let A = {}, step=1;
 function openApply(){
-  A = {cat:preCat, co:null, job:null, files:{}}; preCat=null;
+  initApply();
+  const fromAuth=/^#\/(login|signup)/.test(location.hash);
+  navTo('#/apply/1', fromAuth);
+}
+function initApply(){
+  A = {cat:preCat, co:null, job:null, files:{}, maxStep:1}; preCat=null; step=1;
   ['aName','aNat','aIqama','aMobile'].forEach((id,i)=>document.getElementById(id).value=[user.name,user.nat,user.iqama,user.mobile][i]||'');
   renderCoSelect();
   if(pendingJob){ pickCo(pendingJob.co); pickJob(pendingJob.idx); pendingJob=null; }
   renderUploads(); if(A.cat) pickCat(A.cat);
   document.getElementById('decl').checked=false;
-  go('apply'); setStep(1);
 }
-function setStep(n){
+function setStep(n){ A.maxStep=Math.max(A.maxStep||1,n); navTo('#/apply/'+n); }
+function showStep(n){
   step=n;
   document.querySelectorAll('.wstep').forEach(w=>w.classList.toggle('active',+w.dataset.w===n));
   document.querySelectorAll('.st').forEach(s=>{const k=+s.dataset.s;s.classList.toggle('active',k===n);s.classList.toggle('done',k<n);s.querySelector('.st-n').textContent=k<n?'✓':k;});
@@ -1169,7 +1204,7 @@ function next(n){
   if(n===4){ if(!document.getElementById('decl').checked) return err('e4'); const c=CATS[A.cat]; document.getElementById('payAmt').textContent=c.fee+' SAR'; document.getElementById('payDesc').textContent=c.name+' processing fee'; }
   setStep(n+1);
 }
-function back(n){ setStep(n-1); }
+function back(n){ navTo('#/apply/'+(n-1), true); }
 function pickCat(c){ A.cat=c; document.querySelectorAll('.sc').forEach(s=>s.classList.toggle('sel',s.dataset.cat===c)); }
 function renderCoSelect(){
   document.getElementById('aCo').innerHTML = '<option value="">Select company</option>'+COMPANIES.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
@@ -1223,7 +1258,7 @@ function pay(){
     sset('nk_apps',apps);
     b.disabled=false; b.textContent='Pay & Submit';
     toast('Payment received · Application '+ref+' submitted');
-    go('dashboard');
+    A={}; navTo('#/dashboard', true);
   },1400);
 }
 
@@ -1263,7 +1298,7 @@ function trackRef(){
 let tt; function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2800);}
 
 /* ---------- Init ---------- */
-renderNav(); renderCompanies(); renderFaq();
+renderNav(); renderCompanies(); renderFaq(); route();
 </script>
 </body>
 </html>
